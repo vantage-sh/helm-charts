@@ -151,6 +151,7 @@ agent:
     name: "vantage-api-token"
   networkCost:
     enabled: true
+    source: ebpf
     discovery:
       enabled: true
       provider: azure
@@ -159,6 +160,8 @@ serviceAccount:
   annotations:
     azure.workload.identity/client-id: "<managed-identity-client-id>"
 ```
+
+The example uses eBPF for Azure CNI powered by Cilium. It mounts the host cgroup v2 filesystem for byte counts and the BPF filesystem read-only to resolve Service connections to their selected backends. For conntrack collection, set `source: conntrack`.
 
 Render the example from the repository root with
 `helm template vka charts/vantage-kubernetes-agent -n vantage -f aks-values.yaml`.
