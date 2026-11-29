@@ -73,17 +73,18 @@ agent:
     exporterPath: ""
 
   # Optional. Per-node network cost collection. When enabled, the chart deploys
-  # the vantage-network-collector DaemonSet (reads conntrack to attribute pod
-  # network traffic to billing buckets) and tells the agent to pull per-pod
-  # byte summaries from it each report cycle.
+  # the vantage-network-collector DaemonSet (reads conntrack or eBPF flow data
+  # to attribute pod network traffic to billing buckets) and tells the agent to
+  # pull per-pod byte summaries from it each report cycle.
   #
   # Requires an agent/collector image that includes the network collector
   # (override image.tag if the chart appVersion predates it).
   #
-  # Node prerequisite: net.netfilter.nf_conntrack_acct=1 on every node. The
-  # kernel leaves conntrack byte counters at zero when this is off (the default
-  # on many images), so the collector cannot attribute traffic. Enable it
-  # cluster-wide before generating traffic; only new connections get counters.
+  # Conntrack source prerequisite: net.netfilter.nf_conntrack_acct=1 on every
+  # node. The kernel leaves conntrack byte counters at zero when this is off
+  # (the default on many images), so the collector cannot attribute traffic.
+  # Enable it cluster-wide before generating traffic; only new connections get
+  # counters.
   # See the repo README "Conntrack byte accounting" section for details.
   networkCost:
     # When false (default) no DaemonSet, ConfigMap, collector RBAC, or agent
@@ -93,6 +94,16 @@ agent:
     # port name "grpc"; the agent dials collectors via EndpointSlices for that
     # port name.
     port: 9012
+    # Flow data source. Use "conntrack" for the kernel netfilter conntrack table
+    # or "ebpf" for the collector's own cgroup eBPF accounting program. Use
+    # "ebpf" on clusters whose datapath bypasses kernel conntrack.
+    source: "conntrack"
+    # Host cgroup v2 mount to attach the eBPF accounting programs to. Only used
+    # when source is "ebpf"; the chart mounts the host path at this location.
+    cgroupRoot: "/sys/fs/cgroup"
+    # Optional. Log per-poll eBPF flow/delta counts. Only used when source is
+    # "ebpf".
+    ebpfDebug: false
     # Optional. Override the collector image. Defaults to the top-level image.*
     # values when left empty.
     image:
@@ -147,27 +158,22 @@ agent:
       periodSeconds: 30
       timeoutSeconds: 5
       failureThreshold: 6
-    # Optional. Agent-side AWS network discovery. When enabled, the agent uses
-    # the EC2 API to discover VPC subnets, route tables, and S3 prefix lists and
-    # writes the result to an agent-owned "discovered" subnet ConfigMap that the
-    # collector hot-reloads. This supplements the manual `subnets` list above so
-    # per-subnet S3 egress paths (gateway-endpoint vs NAT/IGW) are classified
-    # from live AWS topology instead of only hand-authored CIDRs.
-    #
-    # Requires:
-    #   - networkCost.enabled = true (the collector consumes the discovered CM).
-    #   - An agent/collector image that includes AWS network discovery (override
-    #     image.tag if the chart appVersion predates it).
-    #   - EC2 read permissions on the agent ServiceAccount (IRSA / EKS Pod
-    #     Identity): ec2:DescribeSubnets, ec2:DescribeRouteTables,
-    #     ec2:DescribeManagedPrefixLists, ec2:GetManagedPrefixListEntries.
-    # The agent is fail-closed: without permissions it logs once and stays off,
-    # so enabling this on a cluster that lacks EC2 access is a no-op.
+    # Discover network topology using the agent ServiceAccount and publish it
+    # to the ConfigMap mounted by the network collector. Requires an agent and
+    # collector image supporting the selected provider.
     discovery:
       # When true, renders the agent discovery env vars, the namespaced RBAC the
       # agent needs to write the discovered ConfigMap, and mounts that ConfigMap
       # into the collector.
       enabled: false
+      # AWS uses EC2 read permissions via IRSA or EKS Pod Identity. Azure uses
+      # AKS Workload Identity via the agent ServiceAccount's client-id annotation.
+      provider: aws
+      # Required for Azure. Full resource ID of this managed cluster.
+      azureClusterResourceID: ""
+      # Optional fallback when agent pools omit subnet IDs and the node
+      # resource group contains multiple VNets.
+      azureVNetResourceID: ""
       # Optional. AWS region override. When empty the agent resolves the region
       # from IMDS, then a node's topology.kubernetes.io/region label. Set this on
       # clusters where IMDS is restricted.

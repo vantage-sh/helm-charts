@@ -2,6 +2,8 @@
 {{- $cm := .Values.agent.networkCost.existingConfigMap | default (printf "%s-network-subnets" (include "vantage-kubernetes-agent.fullname" .)) }}
 {{- $repo := .Values.agent.networkCost.image.repository | default .Values.image.repository }}
 {{- $tag := .Values.agent.networkCost.image.tag | default .Values.image.tag | default .Chart.AppVersion }}
+{{- $source := .Values.agent.networkCost.source | default "conntrack" }}
+{{- $azureBpf := and (eq $source "ebpf") .Values.agent.networkCost.discovery.enabled (eq .Values.agent.networkCost.discovery.provider "azure") }}
 {{- $podAnnotations := mergeOverwrite (dict) (.Values.podAnnotations | default dict) (.Values.agent.networkCost.podAnnotations | default dict) }}
 apiVersion: apps/v1
 kind: DaemonSet
@@ -31,8 +33,8 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       serviceAccountName: {{ include "vantage-kubernetes-agent.networkCollector.fullname" . }}
-      # hostNetwork is required so conntrack on the node is visible to the collector.
-      # Nodes must also have net.netfilter.nf_conntrack_acct=1 or byte counters are zero.
+      # hostNetwork lets the collector observe node-local flow accounting.
+      # Conntrack mode also requires net.netfilter.nf_conntrack_acct=1 on nodes.
       hostNetwork: true
       {{- with .Values.agent.networkCost.nodeSelector }}
       nodeSelector:
@@ -46,6 +48,10 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- with .Values.agent.networkCost.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: network-collector
           image: "{{ $repo }}:{{ $tag }}"
@@ -53,7 +59,11 @@ spec:
           command: ["/network-collector"]
           securityContext:
             capabilities:
+              {{- if eq $source "ebpf" }}
+              add: ["BPF", "PERFMON", "NET_ADMIN"]
+              {{- else }}
               add: ["NET_ADMIN"]
+              {{- end }}
           ports:
             - name: grpc
               containerPort: {{ .Values.agent.networkCost.port }}
@@ -70,6 +80,14 @@ spec:
               value: ":{{ .Values.agent.networkCost.port }}"
             - name: VANTAGE_LOG_LEVEL
               value: "{{ .Values.agent.logLevel }}"
+            - name: VANTAGE_SOURCE
+              value: "{{ $source }}"
+            {{- if eq $source "ebpf" }}
+            - name: VANTAGE_CGROUP_ROOT
+              value: "{{ .Values.agent.networkCost.cgroupRoot }}"
+            - name: VANTAGE_EBPF_DEBUG
+              value: "{{ .Values.agent.networkCost.ebpfDebug }}"
+            {{- end }}
           {{- with .Values.agent.networkCost.readinessProbe }}
           readinessProbe:
             {{- toYaml . | nindent 12 }}
@@ -83,9 +101,19 @@ spec:
             {{- toYaml . | nindent 12 }}
           {{- end }}
           volumeMounts:
+            {{- if $azureBpf }}
+            - name: cilium-maps
+              mountPath: /sys/fs/bpf
+              readOnly: true
+            {{- end }}
             - name: subnets
               mountPath: /etc/vantage
               readOnly: true
+            {{- if eq $source "ebpf" }}
+            - name: cgroup
+              mountPath: {{ .Values.agent.networkCost.cgroupRoot }}
+              readOnly: true
+            {{- end }}
             {{- if .Values.agent.networkCost.discovery.enabled }}
             # Agent-discovered subnet ConfigMap, mounted as a directory (not
             # subPath) so the kubelet refreshes the file in place and the
@@ -97,9 +125,21 @@ spec:
               readOnly: true
             {{- end }}
       volumes:
+        {{- if $azureBpf }}
+        - name: cilium-maps
+          hostPath:
+            path: /sys/fs/bpf
+            type: Directory
+        {{- end }}
         - name: subnets
           configMap:
             name: {{ $cm }}
+        {{- if eq $source "ebpf" }}
+        - name: cgroup
+          hostPath:
+            path: {{ .Values.agent.networkCost.cgroupRoot }}
+            type: Directory
+        {{- end }}
         {{- if .Values.agent.networkCost.discovery.enabled }}
         # Optional so the collector starts before the agent has written the
         # discovered ConfigMap for the first time.
