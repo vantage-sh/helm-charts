@@ -90,6 +90,13 @@ agent:
     # When false (default) no DaemonSet, ConfigMap, collector RBAC, or agent
     # network env vars are rendered.
     enabled: false
+    # Optional mutual TLS for report pulls and cross-node IPv6 NodePort lookups.
+    # Helm provisions both identities unless you supply two existing Secret names.
+    mtls:
+      enabled: false
+      # existingSecrets:
+      #   agent: my-agent-tls
+      #   collector: my-collector-tls
     # gRPC port the collector listens on. The headless Service exposes this as
     # port name "grpc"; the agent dials collectors via EndpointSlices for that
     # port name.

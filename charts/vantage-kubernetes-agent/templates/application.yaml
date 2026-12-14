@@ -2,6 +2,13 @@
 {{- $bucket := .Values.persistS3.bucket | required ".Values.persistS3.bucket is required for Deployments."}}
 {{- end }}
 {{- $clusterID := .Values.agent.clusterID | required ".Values.agent.clusterID is required."}}
+{{- include "vantage-kubernetes-agent.networkMTLS" . -}}
+{{- $podAnnotations := deepCopy (.Values.podAnnotations | default dict) -}}
+{{- with .networkMTLS }}
+  {{- with .checksum }}
+    {{- $_ := set $podAnnotations "checksum/network-tls" . }}
+  {{- end }}
+{{- end }}
 apiVersion: apps/v1
 {{- if .Values.agent.useDeployment  }}
 kind: Deployment
@@ -29,7 +36,7 @@ spec:
       {{- include "vantage-kubernetes-agent.selectorLabels" . | nindent 6 }}
   template:
     metadata:
-      {{- with .Values.podAnnotations }}
+      {{- with $podAnnotations }}
       annotations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -74,6 +81,10 @@ spec:
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           env:
+            {{- if .networkMTLS }}
+            - name: VANTAGE_NETWORK_TLS_DIR
+              value: /etc/vantage-network-tls
+            {{- end }}
             - name: VANTAGE_DEBUG
               value: "{{ .Values.agent.debug }}"
             - name: VANTAGE_LOG_LEVEL
@@ -233,6 +244,11 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
+          {{- if .networkMTLS }}
+          - name: network-tls
+            mountPath: /etc/vantage-network-tls
+            readOnly: true
+          {{- end }}
           {{- if .Values.agent.volumeMounts }}
           {{- toYaml .Values.agent.volumeMounts | nindent 10 }}
           {{- end }}
@@ -243,6 +259,11 @@ spec:
           {{- end }}
           {{- end }}
       volumes:
+      {{- with .networkMTLS }}
+      - name: network-tls
+        secret:
+          secretName: {{ .names.agent | quote }}
+      {{- end }}
       {{- if .Values.agent.volumes }}
       {{- toYaml .Values.agent.volumes | nindent 6 }}
       {{- end }}

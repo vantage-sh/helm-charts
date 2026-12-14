@@ -38,6 +38,42 @@ program on each node to attribute pod network traffic to billing buckets (in-zon
 in-region, cross-region, internet), and the agent pulls per-pod byte summaries from it
 each report cycle. When `enabled=false` (the default) none of these resources are rendered.
 
+### Secure network collection with mutual TLS
+
+To encrypt report pulls and let the agent and collectors verify each other, add
+these settings to your Helm values. This works with both conntrack and eBPF.
+Mutual TLS (mTLS) also enables collector-to-collector lookups for cross-node
+IPv6 NodePort traffic. By default, report pulls use unauthenticated plaintext
+and those lookups are disabled. Restrict access to the collector port accordingly.
+
+```yaml
+agent:
+  networkCost:
+    enabled: true
+    mtls:
+      enabled: true
+```
+
+Helm creates a dedicated certificate authority (CA) and mounts separate read-only
+Secrets for the agent and collectors. No cert-manager installation is required.
+The CA signing key is discarded. Protect the rendered manifests, Helm release
+history and Secrets because they contain the agent and collector private keys.
+
+**Renewal requires a Helm upgrade.** Certificates last 365 days. Run `helm upgrade`
+during the final 60 days, before expiry. Earlier upgrades reuse the certificates.
+Helm replaces both Secrets together if either needs renewal, is missing or has
+damaged data. It triggers a rollout of both workloads. Collection can pause while
+pods switch to mTLS or to the new CA. They do not retry in plaintext.
+
+For GitOps tools that run `helm template`, supply your own Secrets because offline
+renders generate fresh keys every time. Set `agent.networkCost.mtls.existingSecrets.agent`
+and `agent.networkCost.mtls.existingSecrets.collector` to distinct Secret names in
+the release namespace. Each needs `tls.crt`, `tls.key` and the same dedicated `ca.crt`.
+Use a single DNS name per certificate, `agent.vantage.internal` for the agent
+(client authentication) and `collector.vantage.internal` for collectors (client
+and server authentication). Manage renewal yourself and restart both workloads
+after replacing the contents of these Secrets.
+
 ### Conntrack byte accounting (conntrack source)
 
 The collector bills on per-flow byte counters from the kernel conntrack table. Those
