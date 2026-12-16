@@ -2,6 +2,17 @@ apiVersion: v1
 entries:
   vantage-kubernetes-agent:
   - apiVersion: v2
+    appVersion: 1.4.0
+    created: "2026-12-16T16:26:46.897859493Z"
+    description: Provisions the Vantage Kubernetes agent.
+    digest: f1b2a7a81442102df02e5b73cee52e0910b74c5a1cfd93c31679e78c01a9eb92
+    icon: https://assets.vantage.sh/www/vantage_avatar-social.jpg
+    name: vantage-kubernetes-agent
+    type: application
+    urls:
+    - https://github.com/vantage-sh/helm-charts/releases/download/vantage-kubernetes-agent-1.11.0/vantage-kubernetes-agent-1.11.0.tgz
+    version: 1.11.0
+  - apiVersion: v2
     appVersion: 1.3.7
     created: "2026-12-11T19:17:36.655100931Z"
     description: Provisions the Vantage Kubernetes agent.
@@ -760,4 +771,4 @@ entries:
     urls:
     - https://github.com/vantage-sh/helm-charts/releases/download/vantage-kubernetes-agent-1.0.1/vantage-kubernetes-agent-1.0.1.tgz
     version: 1.0.1
-generated: "2026-12-11T19:17:36.655303806Z"
+generated: "2026-12-16T16:26:46.898108425Z"
