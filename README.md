@@ -33,12 +33,48 @@ See the [Vantage Kubernetes agent product documentation](https://docs.vantage.sh
 ## Network cost collection (optional)
 
 Set `agent.networkCost.enabled=true` to deploy the per-node `vantage-network-collector`
-DaemonSet alongside the agent. The collector reads conntrack on each node to attribute
-pod network traffic to billing buckets (in-zone, in-region, cross-region, internet), and
-the agent pulls per-pod byte summaries from it each report cycle. When `enabled=false`
-(the default) none of these resources are rendered.
+DaemonSet alongside the agent. The collector reads conntrack or its own eBPF accounting
+program on each node to attribute pod network traffic to billing buckets (in-zone,
+in-region, cross-region, internet), and the agent pulls per-pod byte summaries from it
+each report cycle. When `enabled=false` (the default) none of these resources are rendered.
 
-### Conntrack byte accounting (required)
+### Secure network collection with mutual TLS
+
+To encrypt report pulls and let the agent and collectors verify each other, add
+these settings to your Helm values. This works with both conntrack and eBPF.
+Mutual TLS (mTLS) also enables collector-to-collector lookups for cross-node
+IPv6 NodePort traffic. By default, report pulls use unauthenticated plaintext
+and those lookups are disabled. Restrict access to the collector port accordingly.
+
+```yaml
+agent:
+  networkCost:
+    enabled: true
+    mtls:
+      enabled: true
+```
+
+Helm creates a dedicated certificate authority (CA) and mounts separate read-only
+Secrets for the agent and collectors. No cert-manager installation is required.
+The CA signing key is discarded. Protect the rendered manifests, Helm release
+history and Secrets because they contain the agent and collector private keys.
+
+**Renewal requires a Helm upgrade.** Certificates last 365 days. Run `helm upgrade`
+during the final 60 days, before expiry. Earlier upgrades reuse the certificates.
+Helm replaces both Secrets together if either needs renewal, is missing or has
+damaged data. It triggers a rollout of both workloads. Collection can pause while
+pods switch to mTLS or to the new CA. They do not retry in plaintext.
+
+For GitOps tools that run `helm template`, supply your own Secrets because offline
+renders generate fresh keys every time. Set `agent.networkCost.mtls.existingSecrets.agent`
+and `agent.networkCost.mtls.existingSecrets.collector` to distinct Secret names in
+the release namespace. Each needs `tls.crt`, `tls.key` and the same dedicated `ca.crt`.
+Use a single DNS name per certificate, `agent.vantage.internal` for the agent
+(client authentication) and `collector.vantage.internal` for collectors (client
+and server authentication). Manage renewal yourself and restart both workloads
+after replacing the contents of these Secrets.
+
+### Conntrack byte accounting (conntrack source)
 
 The collector bills on per-flow byte counters from the kernel conntrack table. Those
 counters stay at zero unless **`net.netfilter.nf_conntrack_acct=1`** is set on every
@@ -60,6 +96,18 @@ On managed node groups that do not expose bootstrap hooks (for example EKS AL202
 node groups), apply the setting with a small privileged tuning DaemonSet or your platform's
 node-configuration mechanism. The chart does not set this sysctl for you.
 
+### Flow data source (conntrack or eBPF)
+
+`agent.networkCost.source` defaults to `conntrack`. On clusters where the CNI datapath
+bypasses kernel netfilter (for example, Cilium with kube-proxy replacement), set
+`agent.networkCost.source=ebpf` to use the collector's cgroup eBPF accounting program
+instead.
+
+The eBPF source does not require `net.netfilter.nf_conntrack_acct=1`. It does require a
+node kernel >= 5.8 with BTF and cgroup v2. When `source: ebpf`, the chart mounts the host
+cgroup root (`agent.networkCost.cgroupRoot`, default `/sys/fs/cgroup`) and grants the
+collector `CAP_BPF`, `CAP_PERFMON`, and `CAP_NET_ADMIN`.
+
 Traffic is classified by matching each flow's remote IP against a customer-provided
 CIDR -> zone/region map supplied via `agent.networkCost.subnets`. CIDRs are matched
 within the same IP family, so on dual-stack / IPv6 clusters you must include your IPv6
@@ -70,6 +118,9 @@ agent:
   networkCost:
     enabled: true
     # port: 9012                     # collector listen + agent dial port (default 9012)
+    # source: "conntrack"            # use "ebpf" on clusters bypassing kernel conntrack
+    # cgroupRoot: "/sys/fs/cgroup"   # only used when source is "ebpf"
+    # ebpfDebug: false               # only used when source is "ebpf"
     subnets:
       - cidr: "10.0.0.0/16"
         region: "us-east-1"
@@ -92,9 +143,10 @@ network cost data for the pods running there.
 
 It is up to you to decide which nodes the collector should run on. Use
 `agent.networkCost.tolerations` to allow it onto tainted nodes, and
-`agent.networkCost.nodeSelector` or `agent.networkCost.affinity` to constrain it
-to specific nodes. These apply only to the collector DaemonSet and are
-independent of the top-level scheduling values used by the agent workload.
+`agent.networkCost.nodeSelector` / `agent.networkCost.affinity` to constrain it
+to (or away from) specific nodes. These apply only to the collector DaemonSet
+and are independent of the top-level `tolerations` / `nodeSelector` / `affinity`
+used by the agent workload.
 
 ```yaml
 agent:
@@ -119,6 +171,36 @@ agent:
       - cidr: "10.0.0.0/16"
         region: "us-east-1"
 ```
+
+### AKS network discovery
+
+To enable Azure network discovery, save these Helm values as `aks-values.yaml`.
+Replace the example cluster name and Azure IDs. The example references an existing
+Secret named `vantage-api-token` with the Vantage API token in its `token` key.
+For installation, configure AKS Workload Identity and grant the managed identity
+read access to the cluster and its network resources.
+
+```yaml
+agent:
+  clusterID: "my-aks-cluster"
+  secret:
+    name: "vantage-api-token"
+  networkCost:
+    enabled: true
+    source: ebpf
+    discovery:
+      enabled: true
+      provider: azure
+      azureClusterResourceID: "/subscriptions/<subscription-id>/resourceGroups/<resource-group>/providers/Microsoft.ContainerService/managedClusters/my-aks-cluster"
+serviceAccount:
+  annotations:
+    azure.workload.identity/client-id: "<managed-identity-client-id>"
+```
+
+The example uses eBPF for Azure CNI powered by Cilium. It mounts the host cgroup v2 filesystem for byte counts and the BPF filesystem read-only to resolve Service connections to their selected backends. For conntrack collection, set `source: conntrack`.
+
+Render the example from the repository root with
+`helm template vka charts/vantage-kubernetes-agent -n vantage -f aks-values.yaml`.
 
 ### Discovering subnet CIDRs
 

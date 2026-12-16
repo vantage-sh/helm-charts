@@ -1,0 +1,19 @@
+{{- include "vantage-kubernetes-agent.networkMTLS" . -}}
+{{- with .networkMTLS }}
+{{- range $role, $data := .data }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ index $.networkMTLS.names $role }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "vantage-kubernetes-agent.labels" $ | nindent 4 }}
+  annotations:
+    vantage.sh/network-tls-digest: {{ toJson $data | sha256sum | quote }}
+    vantage.sh/network-tls-issued: {{ $.networkMTLS.issued | quote }}
+type: kubernetes.io/tls
+data:
+  {{- toYaml $data | nindent 2 }}
+{{- end }}
+{{- end }}

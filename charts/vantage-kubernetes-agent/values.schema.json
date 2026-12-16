@@ -105,6 +105,32 @@
                         "port": {
                             "type": "integer"
                         },
+                        "mtls": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "enabled": { "type": "boolean" },
+                                "existingSecrets": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": ["agent", "collector"],
+                                    "properties": {
+                                        "agent": { "type": "string", "minLength": 1 },
+                                        "collector": { "type": "string", "minLength": 1 }
+                                    }
+                                }
+                            }
+                        },
+                        "source": {
+                            "type": "string",
+                            "enum": ["conntrack", "ebpf"]
+                        },
+                        "cgroupRoot": {
+                            "type": "string"
+                        },
+                        "ebpfDebug": {
+                            "type": "boolean"
+                        },
                         "image": {
                             "type": "object",
                             "properties": {
@@ -176,6 +202,16 @@
                         "discovery": {
                             "type": "object",
                             "properties": {
+                                "provider": {
+                                    "type": "string",
+                                    "enum": ["aws", "azure"]
+                                },
+                                "azureClusterResourceID": {
+                                    "type": "string"
+                                },
+                                "azureVNetResourceID": {
+                                    "type": "string"
+                                },
                                 "enabled": {
                                     "type": "boolean"
                                 },
